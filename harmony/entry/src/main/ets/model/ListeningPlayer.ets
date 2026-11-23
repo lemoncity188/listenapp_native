@@ -84,7 +84,7 @@ export class ListeningPlayer {
   }
   setCurrentTime(seconds: number): void {
     if (this.player && ['prepared', 'playing', 'paused', 'completed'].includes(this.player.state)) {
-      this.player.seek(Math.round(seconds * 1000), media.SeekMode.SEEK_PREV_SYNC);
+      this.player.seek(Math.round(seconds * 1000), media.SeekMode.SEEK_CLOSEST);
     }
   }
   close(): void { ++this.generation; this.schedule(async () => { await this.release(); }); }

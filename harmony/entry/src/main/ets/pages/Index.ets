@@ -58,6 +58,7 @@ struct Index {
   @State downloaded: DownloadEntry[] = [];
   @State runningIDs: number[] = [];
   @State progressLabel: string = '';
+  @State downloadProgress: Record<number, number> = {};
   aboutToAppear(): void {
     this.controller.onStep = (direction: number) => { this.stepSegment(direction); };
     this.controller.onDuration = (duration: number) => { this.duration = duration; };
@@ -77,6 +78,9 @@ struct Index {
       await this.api.init(context); this.server = this.api.baseURL;
       this.downloads.onChange = () => {
         this.downloaded = this.downloads.entries.slice(); this.runningIDs = Array.from(this.downloads.progress.keys());
+        const progress: Record<number, number> = {};
+        this.runningIDs.forEach((id: number) => { progress[id] = this.downloads.progress.get(id) ?? 0; });
+        this.downloadProgress = progress;
         this.progressLabel = this.runningIDs.map((id: number) => id + ': ' + this.downloads.progress.get(id) + '%').join(' · ');
       };
       this.downloads.onError = (message: string) => { this.notice = message; };
@@ -261,6 +265,10 @@ struct Index {
           Text(episode.curriculumDesc || episode.desc || '').fontSize(13).fontColor('#777777').maxLines(2)
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (this.runningIDs.includes(episode.id)) {
+            Column({ space: 4 }) {
+              Progress({ value: this.downloadProgress[episode.id] ?? 0, total: 100, type: ProgressType.Linear }).width(72)
+              Text((this.downloadProgress[episode.id] ?? 0) + '%').fontSize(12)
+            }
             Button({ type: ButtonType.Normal }) {
               Image($r('app.media.download_cancel')).width(22).height(22)
             }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
@@ -372,6 +380,9 @@ struct Index {
   downloadsView() {
     Column({ space: 16 }) {
       if (this.progressLabel) { Text(this.progressLabel) }
+      ForEach(this.runningIDs, (id: number) => {
+        Progress({ value: this.downloadProgress[id] ?? 0, total: 100, type: ProgressType.Linear }).width('100%')
+      })
       ForEach(this.runningIDs, (id: number) => { Button('视频 ' + id + ' 下载中，点击取消').backgroundColor('#E9F6F4').fontColor('#238E83').borderRadius(10).onClick(() => { this.execute(async () => { await this.downloads.cancel(id); }); }) })
       ForEach(this.downloaded, (entry: DownloadEntry) => {
         Row() { Button(entry.name).layoutWeight(1).backgroundColor('#E9F6F4').fontColor('#238E83').borderRadius(10).onClick(() => { this.execute(async () => { await this.openPlayer(entry.id); }); }); Button('删除本地视频').backgroundColor('#E9F6F4').fontColor('#238E83').borderRadius(10).onClick(() => { this.execute(async () => { this.downloads.remove(entry.id); }); }) }

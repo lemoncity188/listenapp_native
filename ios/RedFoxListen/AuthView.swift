@@ -46,7 +46,7 @@ struct AuthView: View {
                             Button("忘记密码") { mode = 2 }.padding(.top, 14)
                         } else { Button("已有账号去登陆") { mode = 0 } }
                     }.font(.system(size: 16)).padding(.horizontal, 40).padding(.vertical, 32).frame(minHeight: geometry.size.height)
-                }.background(Color.white)
+                }.background(Color(.systemBackground))
             }
             .sheet(isPresented: $privacy) {
                 NavigationStack {
@@ -67,7 +67,7 @@ struct AuthView: View {
         }
     }
     func field<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content().textInputAutocapitalization(.never).autocorrectionDisabled().padding(.horizontal, 16).frame(height: 48).background(Color(white: 0.975)).cornerRadius(6).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.black.opacity(0.1)))
+        content().textInputAutocapitalization(.never).autocorrectionDisabled().padding(.horizontal, 16).frame(height: 48).background(Color(.secondarySystemBackground)).cornerRadius(6).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(.separator), lineWidth: 0.5))
     }
 }
 

@@ -4,14 +4,24 @@ import AVKit
 func title(_ item: JSON) -> String { (item["curriculumName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? item["categoryName"] as? String ?? "课程" }
 struct RootView: View {
     @EnvironmentObject var session: Session
+    @AppStorage("nightMode") private var nightMode = false
     @State private var selectedTab = 0
 
     private func tabIcon(_ name: String, index: Int) -> Image {
         let config = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
-        let color = selectedTab == index ? UIColor(red: 0.15, green: 0.65, blue: 0.60, alpha: 1) : UIColor.systemGray
+        let selected = selectedTab == index
+        let outline: UIColor
+        let fill: UIColor
+        if nightMode {
+            outline = selected ? UIColor(red: 0.47, green: 0.86, blue: 0.80, alpha: 1) : UIColor(red: 0.65, green: 0.70, blue: 0.69, alpha: 1)
+            fill = selected ? UIColor(red: 0.13, green: 0.24, blue: 0.22, alpha: 1) : .clear
+        } else {
+            outline = selected ? UIColor(red: 0.15, green: 0.65, blue: 0.60, alpha: 1) : .systemGray
+            fill = .white
+        }
         let size = CGSize(width: 26, height: 26)
         let image = UIGraphicsImageRenderer(size: size).image { _ in
-            for (symbol, tint) in [(name + ".fill", UIColor.white), (name, color)] {
+            for (symbol, tint) in [(name + ".fill", fill), (name, outline)] {
                 guard let layer = UIImage(systemName: symbol, withConfiguration: config) else { continue }
                 let origin = CGPoint(x: (size.width - layer.size.width) / 2, y: (size.height - layer.size.height) / 2)
                 layer.withTintColor(tint, renderingMode: .alwaysOriginal).draw(at: origin)
@@ -35,9 +45,9 @@ struct RootView: View {
             if !session.successMessage.isEmpty {
                 Label(session.successMessage, systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.medium))
-                    .foregroundColor(Color(red: 0.08, green: 0.37, blue: 0.35))
+                    .foregroundColor(nightMode ? Color(red: 0.66, green: 0.91, blue: 0.85) : Color(red: 0.08, green: 0.37, blue: 0.35))
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Color(red: 0.89, green: 0.96, blue: 0.94), in: Capsule())
+                    .background(nightMode ? Color(red: 0.13, green: 0.24, blue: 0.22) : Color(red: 0.89, green: 0.96, blue: 0.94), in: Capsule())
                     .padding(.top, 8).allowsHitTesting(false)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -49,6 +59,7 @@ struct RootView: View {
             session.successMessage = ""
         }
         .alert("提示", isPresented: Binding(get: { !session.message.isEmpty }, set: { if !$0 { session.message = "" } })) { Button("确定") { session.message = "" } } message: { Text(session.message) }
+        .preferredColorScheme(nightMode ? .dark : .light)
     }
 }
 struct CategoriesView: View {
@@ -275,6 +286,7 @@ struct DownloadsView: View {
 }
 struct ProfileView: View {
     @EnvironmentObject var session: Session
+    @AppStorage("nightMode") private var nightMode = false
     @State private var feedback = ""
     @State private var vipUser = ""
     private enum ProfileAction: String { case suggestion = "您的宝贵建议", vip = "设置 VIP", logout = "登出", remove = "注销用户" }
@@ -319,6 +331,7 @@ struct ProfileView: View {
                         Text((session.profile["vip"] as? Int ?? 0) == 0 ? "普通用户" : "VIP").font(.subheadline).foregroundColor(.secondary)
                     }
                 }
+                Toggle("夜间模式", isOn: $nightMode).tint(.teal)
                 NavigationLink("会员说明") { MembershipView() }
                 Button("建议") { present(.suggestion) }
                 if (session.profile["vip"] as? Int) == 8 {

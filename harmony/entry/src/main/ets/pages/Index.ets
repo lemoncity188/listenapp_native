@@ -5,6 +5,66 @@ import { User, Course, Category, Study, Segment, Records, CategoryBody, Category
 import { Downloads, DownloadEntry } from '../model/Downloads';
 import { privacyText } from '../model/Privacy';
 
+const dialogCancelColor = '#666666';
+const dialogConfirmColor = '#238E83';
+
+@Builder
+function dialogCancelButton(close: () => void) {
+  Button('取消', { type: ButtonType.Normal }).backgroundColor(Color.Transparent)
+    .fontColor(dialogCancelColor).onClick(close)
+}
+
+@CustomDialog
+struct AccountConfirmation {
+  controller: CustomDialogController;
+  remove: boolean = false;
+  confirm: () => void = () => {};
+
+  build() {
+    Column({ space: 12 }) {
+      Text(this.remove ? '注销用户' : '登出').fontSize(20).fontWeight(FontWeight.Medium)
+      Text(this.remove ? '注销将删除账号，确定继续吗？' : '确定退出当前账号吗？').fontSize(16)
+      Row() {
+        Column() { dialogCancelButton(() => { this.controller.close(); }) }.layoutWeight(1)
+        Divider().vertical(true).height(24).color('#DDDDDD')
+        Column() {
+          Button('确定', { type: ButtonType.Normal }).backgroundColor(Color.Transparent)
+            .fontColor(dialogConfirmColor).onClick(() => { this.controller.close(); this.confirm(); })
+        }.layoutWeight(1)
+      }.width('100%')
+    }.width('100%').padding(20)
+  }
+}
+
+@CustomDialog
+struct ProfileInputDialog {
+  controller: CustomDialogController;
+  suggestion: boolean = true;
+  submit: (value: string) => void = () => {};
+  @State draft: string = '';
+
+  build() {
+    Column({ space: 16 }) {
+      Text(this.suggestion ? '您的宝贵建议' : '设置 VIP').fontSize(20).fontWeight(FontWeight.Medium)
+      if (this.suggestion) {
+        TextArea({ placeholder: '请输入建议内容', text: this.draft }).height(150)
+          .onChange((value: string) => { this.draft = value; })
+      } else {
+        TextInput({ placeholder: '请输入用户名', text: this.draft })
+          .onChange((value: string) => { this.draft = value; })
+      }
+      Row({ space: 8 }) {
+        dialogCancelButton(() => { this.controller.close(); })
+        Button('确定', { type: ButtonType.Normal }).backgroundColor(Color.Transparent).fontColor(dialogConfirmColor)
+          .enabled(this.draft.trim().length > 0).onClick(() => {
+            this.controller.close();
+            this.submit(this.draft.trim());
+          })
+      }.width('100%').justifyContent(FlexAlign.End)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(24)
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -23,6 +83,8 @@ struct Index {
   @State loggedIn: boolean = false;
   @State busy: boolean = false;
   @State notice: string = '';
+  @State successMessage: string = '';
+  private successTimer: number = -1;
   @State page: string = 'home';
   @State authMode: number = 0;
   @State mobile: string = '';
@@ -40,15 +102,35 @@ struct Index {
   @State search: string = '';
   @State study: Study = {};
   @State user: User = { userId: 0, username: '', vip: 0 };
-  @State feedback: string = '';
-  @State editingFeedback: boolean = false;
-  @State editingVIP: boolean = false;
-  @State vipUser: string = '';
+  private suggestDialog = new CustomDialogController({
+    alignment: DialogAlignment.Center,
+    builder: ProfileInputDialog({ suggestion: true, submit: (value: string) => {
+      this.execute(async () => {
+        const body = new FeedbackBody();
+        body.userId = this.user.userId;
+        body.content = value;
+        await this.api.post<Object>('suggest/insert', body);
+        this.showSuccess('感谢反馈');
+      });
+    } })
+  });
+  private vipDialog = new CustomDialogController({
+    alignment: DialogAlignment.Center,
+    builder: ProfileInputDialog({ suggestion: false, submit: (value: string) => {
+      this.execute(async () => {
+        const body = new VIPBody();
+        body.username = value;
+        await this.api.post<Object>('user/setting/vip', body);
+        this.showSuccess('操作成功');
+      });
+    } })
+  });
   @State detail: Course = { id: 0 };
   @State videoURL: string = '';
   @State playhead: number = 0;
   @State duration: number = 0;
   @State playing: boolean = false;
+  @State episodeCollected: boolean = false;
 
   @State abMode: boolean = false;
   @State segments: Segment[] = [];
@@ -88,7 +170,19 @@ struct Index {
       if (this.api.token) { this.user = await this.api.post<User>('user/info'); this.categories = await this.api.post<Category[]>('dict/selectByKind', new KindBody()); }
     });
   }
-  aboutToDisappear(): void { clearInterval(this.countdownTimer); this.controller.close(); }
+  aboutToDisappear(): void {
+    clearInterval(this.countdownTimer);
+    clearTimeout(this.successTimer);
+    this.successMessage = '';
+    this.controller.close();
+  }
+  showSuccess(message: string): void {
+    clearTimeout(this.successTimer);
+    animateTo({ duration: 220, curve: Curve.EaseOut }, () => { this.successMessage = message; });
+    this.successTimer = setTimeout(() => {
+      animateTo({ duration: 180, curve: Curve.EaseIn }, () => { this.successMessage = ''; });
+    }, 3000);
+  }
   async execute(work: () => Promise<void>): Promise<void> {
     if (this.busy) { return; } this.busy = true; this.notice = '';
     try { await work(); } catch (error) { this.notice = (error as Error).message || '操作失败，请重试'; }
@@ -107,7 +201,7 @@ struct Index {
       const token = await this.api.post<string>('user/login', body); if (!token || typeof token !== 'string') { throw new Error('登录未返回有效凭证'); }
       await this.api.saveToken(token); this.password = ''; this.loggedIn = true; this.page = 'home';
       this.user = await this.api.post<User>('user/info'); this.categories = await this.api.post<Category[]>('dict/selectByKind', new KindBody());
-    } else { await this.api.post<Object>(this.authMode === 1 ? 'user/register' : 'user/change/password', body); this.authMode = 0; this.notice = '操作成功，请登录'; }
+    } else { await this.api.post<Object>(this.authMode === 1 ? 'user/register' : 'user/change/password', body); this.authMode = 0; this.showSuccess('操作成功，请登录'); }
   }
   async openCatalog(code: string): Promise<void> {
     const body = new CategoryBody(); body.categoryNo = code; body.searchText = code ? '' : this.search.trim();
@@ -117,6 +211,22 @@ struct Index {
     if (this.page === 'catalog' && this.user.vip === 0 && course.id !== 3) { this.page = 'profile'; return; }
     const body = new CategoryIDBody(); body.categoryId = course.id;
     this.episodes = await this.api.post<Course[]>('curriculum/selectByCategoryId', body); this.seriesReturn = this.page; this.seriesTitle = courseTitle(course); this.page = 'series';
+  }
+  async toggleEpisodeCollection(): Promise<void> {
+    const course = this.detail;
+    const user = this.user.userId;
+    const body = new SpecializeBody();
+    body.curriculumId = course.id;
+    body.specialize = this.episodeCollected ? 1 : 0;
+    await this.api.post<Object>('curriculumUserDaydayuse/specialize', body);
+    this.episodeCollected = body.specialize === 0;
+    const others = (this.study.curriculumList ?? []).filter((item: Course) => item.id !== course.id);
+    this.study = {
+      categoryList: this.study.categoryList,
+      curriculumList: this.episodeCollected ? [course].concat(others) : others
+    };
+    await this.api.episodeMark(user, course.id, body.specialize);
+    this.showSuccess(this.episodeCollected ? '已加入专注' : '已从专注移除');
   }
   async openPlayer(id: number): Promise<void> {
     const previous = this.page; this.abMode = false; this.videoURL = ''; this.playhead = 0; this.duration = 0; this.playing = false; this.active = -1; this.pendingA = -1; this.recordsReady = false; this.segments = [];
@@ -128,6 +238,18 @@ struct Index {
       const body = new IDBody(); body.id = id; this.detail = await this.api.post<Course>('curriculum/load', body);
       this.videoURL = this.detail.url || this.detail.videoUrl || ''; if (!/^https?:\/\//.test(this.videoURL)) { throw new Error('视频地址无效'); }
     }
+    let mark = await this.api.episodeMark(this.user.userId, id);
+    try {
+      const study = await this.api.post<Study>('study/list');
+      if (Array.isArray(study.curriculumList)) {
+        mark = study.curriculumList.some((item: Course) => item.id === id) ? 0 : 1;
+        this.study = study;
+        await this.api.episodeMark(this.user.userId, id, mark);
+      }
+    } catch (_) {
+      // Keep the last confirmed mark when the study list is unavailable.
+    }
+    this.episodeCollected = mark === 0;
     this.playerReturn = previous; this.page = 'player';
     const body = new CurriculumIDBody(); body.curriculumId = id;
     const records = await this.api.post<Records>('curriculumUserRecord/pageList', body);
@@ -159,7 +281,7 @@ struct Index {
   async saveRecords(): Promise<void> {
     if (!this.recordsReady) { throw new Error('请先成功加载云端记录'); }
     const body = new SaveRecordsBody(); body.curriculumId = this.detail.id; body.curriculumName = courseTitle(this.detail); body.category = this.detail.categoryId ?? 0; body.recordPhase = this.segments;
-    await this.api.post<Object>('curriculumUserRecord/insertOrUpdate', body); this.notice = 'AB记录已保存';
+    await this.api.post<Object>('curriculumUserRecord/insertOrUpdate', body); this.showSuccess('AB记录已保存');
   }
   clear(): void { this.api.token = ''; this.loggedIn = false; this.user = { userId: 0, username: '', vip: 0 }; this.categories = []; this.courses = []; this.episodes = []; this.segments = []; this.study = {}; this.page = 'home'; }
   back(): void { if (this.page === 'player') { this.controller.close(); this.videoURL = ''; this.page = this.playerReturn; } else { this.page = this.page === 'series' ? this.seriesReturn : this.page === 'downloads' ? 'study' : 'home'; } }
@@ -180,7 +302,7 @@ struct Index {
             await this.api.post<Object>('user/sendCode', body);
             this.countdown = 60;
             this.countdownTimer = setInterval(() => { this.countdown--; if (this.countdown <= 0) { clearInterval(this.countdownTimer); } }, 1000);
-            this.notice = '验证码已发送';
+            this.showSuccess('验证码已发送');
           }); })
         }
       }
@@ -243,7 +365,16 @@ struct Index {
             }); })
             Text(course.collection === 0 ? '★' : '☆').fontSize(20).fontColor('#26A69A').onClick(() => { this.execute(async () => {
               const body = new CollectionBody(); body.curriculumId = course.id; body.collection = (course.collection ?? 1) === 0 ? 1 : 0;
-              await this.api.post<Object>('curriculumScheduleUserRelated/collection', body); const next = this.courses.slice(); next[index].collection = body.collection; this.courses = next;
+              await this.api.post<Object>('curriculumScheduleUserRelated/collection', body);
+              const next = this.courses.slice();
+              next[index].collection = body.collection;
+              this.courses = next;
+              const others = (this.study.categoryList ?? []).filter((item: Course) => item.id !== course.id);
+              this.study = {
+                curriculumList: this.study.curriculumList,
+                categoryList: body.collection === 0 ? [course].concat(others) : others
+              };
+              this.showSuccess(body.collection === 0 ? '已加入专注' : '已从专注移除');
             }); })
           }
         }.width('100%').padding(6).backgroundColor(Color.White).borderRadius(12)
@@ -274,7 +405,15 @@ struct Index {
             }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
               .accessibilityText('取消下载').onClick(() => { this.execute(async () => { await this.downloads.cancel(episode.id); }); })
           } else if (this.downloaded.some((entry: DownloadEntry) => entry.id === episode.id)) {
-            Image($r('app.media.download_complete')).width(44).height(44).padding(11).accessibilityText('已下载')
+            Button({ type: ButtonType.Normal }) {
+              Image($r('app.media.control_trash')).width(22).height(22)
+            }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+              .accessibilityText('删除本地视频').onClick(() => {
+                this.execute(async () => {
+                  this.downloads.remove(episode.id);
+                  this.showSuccess('本地视频已删除');
+                });
+              })
           } else {
             Button({ type: ButtonType.Normal }) {
               Image($r('app.media.download_start')).width(22).height(22)
@@ -289,7 +428,9 @@ struct Index {
   @Builder
   playerView() {
     Column({ space: 0 }) {
-      Text('‹ 返回').fontSize(14).fontColor('#26A69A').width('100%').padding(8).onClick(() => { this.back(); })
+      Row() {
+        this.backButton(() => { this.back(); })
+      }.width('100%').justifyContent(FlexAlign.Start)
       if (this.videoURL) {
         XComponent({ id: 'listeningSurface', type: XComponentType.SURFACE, controller: this.surface })
           .width('100%').height(230).backgroundColor(Color.Black)
@@ -325,9 +466,10 @@ struct Index {
           Button({ type: ButtonType.Normal }) { Image(this.playing ? $r('app.media.control_pause') : $r('app.media.control_play')).width(24).height(24) }.backgroundColor(Color.White).fontColor('#888888').fontSize(20).height(44).layoutWeight(1).onClick(() => { if (this.playing) { this.controller.pause(); } else { this.controller.start(); } })
           Button({ type: ButtonType.Normal }) { Image($r('app.media.control_previous')).width(24).height(24) }.backgroundColor(Color.White).fontColor('#888888').fontSize(20).height(44).layoutWeight(1).onClick(() => { this.stepSegment(-1); })
           Button({ type: ButtonType.Normal }) { Image($r('app.media.control_next')).width(24).height(24) }.backgroundColor(Color.White).fontColor('#888888').fontSize(20).height(44).layoutWeight(1).onClick(() => { this.stepSegment(1); })
-      Button({ type: ButtonType.Normal }) { Image($r('app.media.control_fire')).width(24).height(24).fillColor(this.detail.specialize === 0 ? '#26A69A' : '#888888') }.backgroundColor(Color.White).fontColor(this.detail.specialize === 0 ? '#26A69A' : '#888888').layoutWeight(1).onClick(() => { this.execute(async () => {
-        const body = new SpecializeBody(); body.curriculumId = this.detail.id; body.specialize = (this.detail.specialize ?? 1) === 0 ? 1 : 0; await this.api.post<Object>('curriculumUserDaydayuse/specialize', body); this.detail.specialize = body.specialize; this.notice = '操作成功';
-      }); })
+          Button({ type: ButtonType.Normal }) {
+            Image(this.episodeCollected ? $r('app.media.control_fire_collected') : $r('app.media.control_fire')).width(24).height(24)
+          }.backgroundColor(Color.White).layoutWeight(1).accessibilityText(this.episodeCollected ? '取消收藏' : '收藏')
+            .onClick(() => { this.execute(async () => { await this.toggleEpisodeCollection(); }); })
 
           if (this.user.vip === 8) { Button({ type: ButtonType.Normal }) { Image($r('app.media.control_swap')).width(24).height(24) }.backgroundColor(Color.White).fontColor('#888888').fontSize(20).height(44).layoutWeight(1).onClick(() => { this.abMode = true; }) }
         } else {
@@ -361,16 +503,17 @@ struct Index {
         Text('今天').fontSize(14).fontColor(Color.White)
         Text(new Date().toLocaleDateString('zh-CN')).fontSize(18).fontColor(Color.White).fontWeight(FontWeight.Bold)
       }.width('100%').alignItems(HorizontalAlign.Start).padding(20).backgroundColor('#258F85').borderRadius(12)
-      if (this.study.curriculumList?.length) {
+      if (this.study.categoryList?.length || this.study.curriculumList?.length) {
         Text('专注').fontWeight(FontWeight.Bold).fontSize(17)
-        ForEach(this.study.curriculumList, (course: Course) => {
-          this.menuRow(courseTitle(course), () => { this.execute(async () => { await this.openPlayer(course.id); }); })
-        })
       }
       if (this.study.categoryList?.length) {
-        Text('收藏').fontWeight(FontWeight.Bold).fontSize(17)
         ForEach(this.study.categoryList, (course: Course) => {
           this.menuRow(courseTitle(course), () => { this.execute(async () => { await this.openSeries(course); }); })
+        })
+      }
+      if (this.study.curriculumList?.length) {
+        ForEach(this.study.curriculumList, (course: Course) => {
+          this.menuRow(courseTitle(course), () => { this.execute(async () => { await this.openPlayer(course.id); }); })
         })
       }
       this.menuRow('离线视频', () => { this.page = 'downloads'; })
@@ -401,44 +544,65 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         if (this.user.vip !== 0) { Text('VIP').fontWeight(FontWeight.Bold).fontColor('#C4A25C') }
       }.padding(16).width('100%')
-      this.menuRow('建议', () => { this.editingFeedback = !this.editingFeedback; })
-      Divider().color('#EEEEEE')
-      if (this.editingFeedback) {
-      TextArea({ placeholder: '建议与反馈', text: this.feedback }).onChange((v: string) => { this.feedback = v; })
-      Button('提交反馈').enabled(this.feedback.trim().length > 0).backgroundColor('#E9F6F4').fontColor('#238E83').borderRadius(10).onClick(() => { this.execute(async () => { const body = new FeedbackBody(); body.userId = this.user.userId; body.content = this.feedback; await this.api.post<Object>('suggest/insert', body); this.feedback = ''; this.editingFeedback = false; this.notice = '感谢反馈'; }); })
-      }
+      this.menuRow('建议', () => { this.suggestDialog.open(); })
       if (this.user.vip === 8) {
-        this.menuRow('设置 VIP', () => { this.editingVIP = !this.editingVIP; })
-        if (this.editingVIP) {
-        TextInput({ placeholder: '会员用户名', text: this.vipUser }).onChange((v: string) => { this.vipUser = v; })
-        Button('设置会员').enabled(this.vipUser.trim().length > 0).backgroundColor('#E9F6F4').fontColor('#238E83').borderRadius(10).onClick(() => { this.execute(async () => { const body = new VIPBody(); body.username = this.vipUser; await this.api.post<Object>('user/setting/vip', body); this.notice = '操作成功'; }); })
+        this.menuRow('设置 VIP', () => { this.vipDialog.open(); })
       }
-        }
       this.menuRow('会员说明', () => { this.showingVIP = true; })
       this.menuRow('隐私政策', () => { this.privacyRegistration = false; this.showingPrivacy = true; })
-      this.menuRow('登出', () => { this.execute(async () => { await this.api.post<Object>('user/logout'); await this.api.saveToken(''); this.clear(); }); })
-      this.menuRow('注销用户', () => { AlertDialog.show({ title: '注销账号', message: '注销将删除账号，是否继续？', primaryButton: { value: '取消', action: () => {} }, secondaryButton: { value: '确认注销', action: () => { this.execute(async () => { const body = new RemoveBody(); body.id = this.user.userId; await this.api.post<Object>('user/removal', body); await this.api.saveToken(''); this.clear(); }); } } }); })
+      this.menuRow('登出', () => { this.confirmAccountAction(false); })
+      this.menuRow('注销用户', () => { this.confirmAccountAction(true); })
     }.padding(16).width('100%').alignItems(HorizontalAlign.Start)
   }
+  confirmAccountAction(remove: boolean): void {
+    const dialog = new CustomDialogController({
+      alignment: DialogAlignment.Center,
+      builder: AccountConfirmation({ remove: remove, confirm: () => {
+        this.execute(async () => {
+          if (remove) {
+            const body = new RemoveBody();
+            body.id = this.user.userId;
+            await this.api.post<Object>('user/removal', body);
+          } else {
+            await this.api.post<Object>('user/logout');
+          }
+          await this.api.saveToken('');
+          this.clear();
+        });
+      } })
+    });
+    dialog.open();
+  }
+  @Builder
+  backButton(back: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Image($r('app.media.nav_back')).width(24).height(24)
+    }.width(48).height(48).padding(0).backgroundColor(Color.Transparent)
+      .accessibilityText('返回').onClick(back)
+  }
+  @Builder
+  pageHeader(title: string, back: () => void) {
+    Row({ space: 8 }) {
+      this.backButton(back)
+      Text(title).fontSize(18).fontWeight(FontWeight.Medium).maxLines(2).layoutWeight(1)
+    }.width('100%').padding({ right: 16 }).enabled(!this.busy)
+    Divider().color('#EEEEEE')
+  }
   build() {
-    Column() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column() {
       if (this.showingPrivacy) {
-        Button('‹ 返回', { type: ButtonType.Normal }).backgroundColor(Color.White).fontColor('#26A69A').height(44).onClick(() => { this.showingPrivacy = false; }); Scroll() { Text(privacyText).padding(24) }.layoutWeight(1)
+        this.pageHeader('隐私政策', () => { this.showingPrivacy = false; })
+        Scroll() { Text(privacyText).padding(24) }.layoutWeight(1)
         if (this.privacyRegistration) { Button('同意并注册').backgroundColor('#E9F6F4').fontColor('#238E83').borderRadius(10).onClick(() => { this.agreed = true; this.authMode = 1; this.showingPrivacy = false; this.privacyRegistration = false; }) }
       } else if (this.showingVIP) {
-        Button('‹ 返回', { type: ButtonType.Normal }).backgroundColor(Color.White).fontColor('#26A69A').height(44).onClick(() => { this.showingVIP = false; })
+        this.pageHeader('会员说明', () => { this.showingVIP = false; })
         Scroll() { Column({ space: 24 }) { Text('支付宝二维码').fontSize(24); Image('https://lemoncity.oss-cn-shanghai.aliyuncs.com/zhifubao/zhifubao.png').width(250).height(250).objectFit(ImageFit.Contain); Text('请在支付备注里面填写用户名，一个工作日左右开通'); Text('听力年度VIP ¥88\n听力与单词年度双VIP ¥158') }.padding(24) }.layoutWeight(1)
       } else {
         if (this.notice) { Text(this.notice).fontColor('#A33E32').padding(12).width('100%') }
         if (this.busy) { LoadingProgress().width(32).height(32) }
         if (this.loggedIn && ['catalog', 'series', 'downloads'].includes(this.page)) {
-          Row({ space: 8 }) {
-            Text('‹').fontSize(30).width(44).height(44).textAlign(TextAlign.Center)
-              .accessibilityText('返回').onClick(() => { this.back(); })
-            Text(this.page === 'series' ? this.seriesTitle : this.page === 'catalog' ? '课程' : '离线视频')
-              .fontSize(18).fontWeight(FontWeight.Medium).maxLines(2).layoutWeight(1)
-          }.width('100%').padding({ right: 16 }).enabled(!this.busy)
-          Divider().color('#EEEEEE')
+          this.pageHeader(this.page === 'series' ? this.seriesTitle : this.page === 'catalog' ? '课程' : '离线视频', () => { this.back(); })
         }
         if (this.loggedIn && this.page === 'player') {
           Column() { this.playerView() }.layoutWeight(1).width('100%')
@@ -460,21 +624,32 @@ struct Index {
         if (this.loggedIn && ['home', 'study', 'profile'].includes(this.page)) {
           Row({ space: 4 }) {
             Column({ space: 2 }) {
-              Image($r('app.media.icon_home')).width(23).height(23).fillColor(this.page === 'home' ? '#26A69A' : '#777777')
+              Image(this.page === 'home' ? $r('app.media.icon_home') : $r('app.media.icon_home_inactive')).width(23).height(23)
               Text('类目').fontSize(12).fontColor(this.page === 'home' ? '#238E83' : '#777777')
             }.height(48).justifyContent(FlexAlign.Center).layoutWeight(1).onClick(() => { this.page = 'home'; })
             Column({ space: 2 }) {
-              Image($r('app.media.icon_blog')).width(23).height(23).fillColor(this.page === 'study' ? '#26A69A' : '#777777')
+              Image(this.page === 'study' ? $r('app.media.icon_blog') : $r('app.media.icon_blog_inactive')).width(23).height(23)
               Text('学习').fontSize(12).fontColor(this.page === 'study' ? '#238E83' : '#777777')
             }.height(48).justifyContent(FlexAlign.Center).layoutWeight(1).onClick(() => { this.page = 'study'; this.execute(async () => { this.study = await this.api.post<Study>('study/list'); }); })
 
             Column({ space: 2 }) {
-              Image($r('app.media.icon_profile')).width(23).height(23).fillColor(this.page === 'profile' ? '#26A69A' : '#777777')
+              Image(this.page === 'profile' ? $r('app.media.icon_profile') : $r('app.media.icon_profile_inactive')).width(23).height(23)
               Text('我的').fontSize(12).fontColor(this.page === 'profile' ? '#238E83' : '#777777')
             }.height(48).justifyContent(FlexAlign.Center).layoutWeight(1).onClick(() => { this.page = 'profile'; this.execute(async () => { this.user = await this.api.post<User>('user/info'); }); })
           }.padding({ left: 8, right: 8, top: 4, bottom: 4 }).width('100%').backgroundColor(Color.White).enabled(!this.busy)
         }
       }
-    }.width('100%').height('100%').backgroundColor('#FFFFFF')
+      }.width('100%').height('100%').backgroundColor('#FFFFFF')
+      if (this.successMessage) {
+        Row({ space: 8 }) {
+          Text('✓').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#14766C')
+          Text(this.successMessage).fontSize(15).fontColor('#145F58')
+        }.padding({ left: 16, right: 16, top: 10, bottom: 10 })
+          .backgroundColor('#E4F6F0').borderRadius(20)
+          .border({ width: 1, color: '#B7E1D6' }).margin({ top: 8 })
+          .hitTestBehavior(HitTestMode.None)
+          .transition(TransitionEffect.move(TransitionEdge.TOP).combine(TransitionEffect.OPACITY))
+      }
+    }.width('100%').height('100%')
   }
 }

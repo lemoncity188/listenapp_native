@@ -27,6 +27,7 @@ struct AuthView: View {
                                     model.run {
                                         guard mobile.range(of: "^[0-9]{11}$", options: .regularExpression) != nil else { throw AppFailure(message: "请输入11位手机号") }
                                         _ = try await model.post("user/sendCode", ["mobile": try encrypt(mobile)])
+                                        model.showSuccess("验证码已发送")
                                         countdown = 60
                                     }
                                 }.disabled(countdown > 0)

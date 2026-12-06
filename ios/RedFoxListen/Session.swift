@@ -44,7 +44,55 @@ func encrypt(_ text: String) throws -> String {
     @Published var baseURL = UserDefaults.standard.string(forKey: "apiURL") ?? "http://47.97.107.100:8090/"
     @Published var busy = false
     @Published var message = ""
+    @Published var successMessage = ""
+    @Published var successSequence = 0
+    func showSuccess(_ text: String) {
+        successMessage = text
+        successSequence += 1
+    }
     @Published var profile: JSON = [:]
+    @Published private(set) var focusAlbums: [JSON] = []
+    @Published private(set) var listeningEpisodes: [JSON] = []
+    private var focusRevision = 0
+    private var episodeRevision = 0
+
+    func episodeMark(id: Int, confirmed: Int? = nil) -> Int {
+        guard let user = profile["userId"] as? Int, user > 0 else { return confirmed ?? 1 }
+        let key = "episode-mark:\(baseURL):\(user):\(id)"
+        if let confirmed, confirmed == 0 || confirmed == 1 {
+            UserDefaults.standard.set(confirmed, forKey: key)
+            return confirmed
+        }
+        return UserDefaults.standard.object(forKey: key) as? Int ?? 1
+    }
+
+    func updateEpisodeFocus(id: Int, episode: JSON, value: Int) {
+        _ = episodeMark(id: id, confirmed: value)
+        episodeRevision += 1
+        listeningEpisodes.removeAll { $0["id"] as? Int == id }
+        if value == 0 { listeningEpisodes.insert(episode, at: 0) }
+        showSuccess(value == 0 ? "已加入专注" : "已从专注移除")
+    }
+
+    @discardableResult func loadStudy() async throws -> Bool {
+        let revision = focusRevision
+        let episodesAtRequest = episodeRevision
+        let account = token
+        let study = try await post("study/list") as? JSON ?? [:]
+        guard token == account else { return false }
+        let episodes = study["curriculumList"] as? [JSON]
+        if episodeRevision == episodesAtRequest, let episodes { listeningEpisodes = episodes }
+        if revision == focusRevision { focusAlbums = study["categoryList"] as? [JSON] ?? [] }
+        return episodes != nil
+    }
+
+    func updateFocus(_ album: JSON, collected: Bool) {
+        guard let id = album["id"] as? Int else { return }
+        focusRevision += 1
+        focusAlbums.removeAll { $0["id"] as? Int == id }
+        if collected { focusAlbums.insert(album, at: 0) }
+        showSuccess(collected ? "已加入专注" : "已从专注移除")
+    }
     private var pendingRequests = 0
     func run(_ work: @escaping () async throws -> Void) {
         pendingRequests += 1; busy = true
@@ -75,10 +123,10 @@ func encrypt(_ text: String) throws -> String {
         if mode == 0 {
             guard let value = result as? String, !value.isEmpty else { throw AppFailure(message: "登录未返回凭证") }
             try TokenStore.save(value); token = value
-        } else { message = mode == 1 ? "注册成功，请登录" : "密码已修改，请登录" }
+        } else { showSuccess(mode == 1 ? "注册成功，请登录" : "密码已修改，请登录") }
     }
 
     func loadProfile() async throws { profile = try await post("user/info") as? JSON ?? [:] }
-    func clearUser() { profile = [:] }
+    func clearUser() { profile = [:]; focusAlbums = []; listeningEpisodes = []; focusRevision += 1 }
     func logout() async throws { _ = try await post("user/logout"); try TokenStore.save(""); token = ""; clearUser() }
 }

@@ -29,6 +29,11 @@ import MediaPlayer
             guard let url = URL(string: (detail["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? detail["videoUrl"] as? String ?? ""), ["http", "https"].contains(url.scheme ?? "") else { throw AppFailure(message: "视频地址无效") }
             configure(url, session: session)
         }
+        detail["specialize"] = session.episodeMark(id: id)
+        if (try? await session.loadStudy()) == true {
+            let collected = session.listeningEpisodes.contains { $0["id"] as? Int == id }
+            detail["specialize"] = session.episodeMark(id: id, confirmed: collected ? 0 : 1)
+        }
         // Loading errors remain visible; saving is disabled until remote records load successfully.
         let result = try await session.post("curriculumUserRecord/pageList", ["curriculumId": id]) as? JSON ?? [:]
         let data = try JSONSerialization.data(withJSONObject: result["recordPhase"] as? [JSON] ?? [])
@@ -106,7 +111,7 @@ import MediaPlayer
     func save(session: Session) async throws {
         guard recordsReady else { throw AppFailure(message: "请先成功加载云端记录") }
         _ = try await session.post("curriculumUserRecord/insertOrUpdate", ["curriculumId": detail["id"] ?? 0, "curriculumName": detail["curriculumName"] ?? "", "category": detail["categoryId"] ?? 0, "recordPhase": segments.map { ["APos": $0.APos, "BPos": $0.BPos] }])
-        session.message = "AB记录已保存"
+        session.showSuccess("AB记录已保存")
     }
     func deleteCloud(session: Session) async throws {
         _ = try await session.post("curriculumUserRecord/deleteRecord", ["curriculumId": detail["id"] ?? 0]); segments = []; active = nil; pendingA = nil; recordsReady = true

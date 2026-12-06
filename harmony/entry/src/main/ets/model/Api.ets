@@ -48,6 +48,16 @@ export class Api {
     this.baseURL = value;
     await this.prefs?.put('apiURL', value); await this.prefs?.flush();
   }
+  async episodeMark(user: number, id: number, confirmed?: number): Promise<number> {
+    if (!user || !this.prefs) { return confirmed ?? 1; }
+    const key = 'episode-mark:' + this.baseURL + ':' + user + ':' + id;
+    if (confirmed === 0 || confirmed === 1) {
+      await this.prefs.put(key, confirmed);
+      await this.prefs.flush();
+      return confirmed;
+    }
+    return await this.prefs.get(key, 1) as number;
+  }
   async post<T>(endpoint: string, body: Object = new EmptyBody()): Promise<T> {
     if (!/^https?:\/\//.test(this.baseURL)) { throw new Error('接口地址无效'); }
     const client = http.createHttp();

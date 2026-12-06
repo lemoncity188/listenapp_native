@@ -4,19 +4,50 @@ import AVKit
 func title(_ item: JSON) -> String { (item["curriculumName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? item["categoryName"] as? String ?? "课程" }
 struct RootView: View {
     @EnvironmentObject var session: Session
+    @State private var selectedTab = 0
+
+    private func tabIcon(_ name: String, index: Int) -> Image {
+        let config = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        let color = selectedTab == index ? UIColor(red: 0.15, green: 0.65, blue: 0.60, alpha: 1) : UIColor.systemGray
+        let size = CGSize(width: 26, height: 26)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            for (symbol, tint) in [(name + ".fill", UIColor.white), (name, color)] {
+                guard let layer = UIImage(systemName: symbol, withConfiguration: config) else { continue }
+                let origin = CGPoint(x: (size.width - layer.size.width) / 2, y: (size.height - layer.size.height) / 2)
+                layer.withTintColor(tint, renderingMode: .alwaysOriginal).draw(at: origin)
+            }
+        }
+        return Image(uiImage: image).renderingMode(.original)
+    }
     var body: some View {
         Group {
             if session.token.isEmpty { AuthView() }
             else {
-                TabView {
-                    CategoriesView().tabItem { Label("类目", systemImage: "safari") }
-                    StudyView().tabItem { Label("学习", systemImage: "book") }
-
-                    NavigationStack { ProfileView() }.tabItem { Label("我的", systemImage: "person") }
+                TabView(selection: $selectedTab) {
+                    CategoriesView().tabItem { tabIcon("safari", index: 0); Text("类目") }.tag(0)
+                    StudyView().tabItem { tabIcon("book", index: 1); Text("学习") }.tag(1)
+                    NavigationStack { ProfileView() }.tabItem { tabIcon("person", index: 2); Text("我的") }.tag(2)
                 }
             }
         }.tint(Color(red: 0.15, green: 0.65, blue: 0.60)).overlay { if session.busy { ProgressView().padding(24).background(.regularMaterial).cornerRadius(12) } }
         .disabled(session.busy)
+        .overlay(alignment: .top) {
+            if !session.successMessage.isEmpty {
+                Label(session.successMessage, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(Color(red: 0.08, green: 0.37, blue: 0.35))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Color(red: 0.89, green: 0.96, blue: 0.94), in: Capsule())
+                    .padding(.top, 8).allowsHitTesting(false)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.22), value: session.successMessage)
+        .task(id: session.successSequence) {
+            guard !session.successMessage.isEmpty else { return }
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+            session.successMessage = ""
+        }
         .alert("提示", isPresented: Binding(get: { !session.message.isEmpty }, set: { if !$0 { session.message = "" } })) { Button("确定") { session.message = "" } } message: { Text(session.message) }
     }
 }
@@ -77,7 +108,16 @@ struct CatalogView: View {
         }.toolbar(.hidden, for: .tabBar).navigationTitle(search.isEmpty ? "课程" : "搜索结果").navigationBarTitleDisplayMode(.inline).toolbar { Button("刷新") { load() } }.task { load() }
     }
     func load() { session.run { items = try await session.post("category/selectByCategoryNo", ["categoryNo": code, "searchText": search, "categoryId": 0]) as? [JSON] ?? [] } }
-    func toggle(_ i: Int, key: String, endpoint: String) { session.run { let next = (items[i][key] as? Int ?? 1) == 0 ? 1 : 0; _ = try await session.post(endpoint, ["curriculumId": items[i]["id"] ?? 0, key: next]); items[i][key] = next } }
+    func toggle(_ i: Int, key: String, endpoint: String) {
+        let album = items[i]
+        guard let id = album["id"] as? Int else { return }
+        let next = (album[key] as? Int ?? 1) == 0 ? 1 : 0
+        session.run {
+            _ = try await session.post(endpoint, ["curriculumId": id, key: next])
+            if let index = items.firstIndex(where: { $0["id"] as? Int == id }) { items[index][key] = next }
+            if key == "collection" { session.updateFocus(album, collected: next == 0) }
+        }
+    }
 }
 struct SeriesView: View {
     @EnvironmentObject var session: Session
@@ -113,8 +153,14 @@ struct SeriesView: View {
         let videoID = item["id"] as? Int ?? 0
         if downloads.running.contains(videoID) { Button { downloads.cancel(videoID) } label: { Image(systemName: "xmark.circle").frame(width: 44, height: 44) }.buttonStyle(.borderless).accessibilityLabel("取消下载") }
         else if downloads.localURL(videoID) != nil {
-            Image(systemName: "checkmark.circle").foregroundColor(.teal)
-                .frame(width: 44, height: 44).accessibilityLabel("已下载")
+            Button {
+                session.run {
+                    try downloads.remove(videoID)
+                    session.showSuccess("本地视频已删除")
+                }
+            } label: {
+                Image(systemName: "trash").foregroundColor(.secondary).frame(width: 44, height: 44)
+            }.buttonStyle(.borderless).accessibilityLabel("删除本地视频")
         }
         else { Button { downloads.start(item) } label: { Image(systemName: "arrow.down.circle").frame(width: 44, height: 44) }.buttonStyle(.borderless).accessibilityLabel("下载视频") }
         if let error = downloads.errors[videoID] { Text(error).font(.caption).foregroundColor(.red) }
@@ -168,11 +214,12 @@ struct PlayerView: View {
                     control(playback.playing ? "暂停" : "播放", playback.playing ? "pause.fill" : "play.fill") { playback.toggle() }
                     control("上一段", "backward.end.fill") { playback.stepSegment(-1) }
                     control("下一段", "forward.end.fill") { playback.stepSegment(1) }
-                    control("精听", "flame.fill") { session.run {
+                    control((playback.detail["specialize"] as? Int) == 0 ? "取消收藏" : "收藏", "flame.fill") { session.run {
                         let value = (playback.detail["specialize"] as? Int ?? 1) == 0 ? 1 : 0
                         _ = try await session.post("curriculumUserDaydayuse/specialize", ["curriculumId": id, "specialize": value])
                         playback.detail["specialize"] = value
-                    } }.foregroundColor((playback.detail["specialize"] as? Int) == 0 ? .teal : .secondary)
+                        session.updateEpisodeFocus(id: id, episode: playback.detail, value: value)
+                    } }.foregroundColor((playback.detail["specialize"] as? Int) == 0 ? Color(red: 0.15, green: 0.64, blue: 0.41) : .gray)
                 }
                 if (session.profile["vip"] as? Int) == 8 {
                     control("切换 AB 模式", "arrow.left.arrow.right") { recording.toggle() }
@@ -196,18 +243,21 @@ struct PlayerView: View {
 }
 struct StudyView: View {
     @EnvironmentObject var session: Session
-    @State private var study: JSON = [:]
     var body: some View {
         NavigationStack {
             List {
                 VStack(alignment: .leading, spacing: 4) { Text("今天").font(.caption); Text(Date(), style: .date).font(.headline) }.foregroundColor(.white).listRowBackground(Color.teal)
                 NavigationLink("离线视频") { DownloadsView() }
-                Section("专注") { ForEach(Array((study["curriculumList"] as? [JSON] ?? []).enumerated()), id: \.offset) { _, item in NavigationLink(title(item)) { PlayerView(id: item["id"] as? Int ?? 0) } } }
-                Section("收藏") { ForEach(Array((study["categoryList"] as? [JSON] ?? []).enumerated()), id: \.offset) { _, item in NavigationLink(title(item)) { SeriesView(id: item["id"] as? Int ?? 0, name: title(item)) } } }
+                if !session.focusAlbums.isEmpty || !session.listeningEpisodes.isEmpty {
+                    Section("专注") {
+                        ForEach(Array(session.focusAlbums.enumerated()), id: \.offset) { _, item in NavigationLink(title(item)) { SeriesView(id: item["id"] as? Int ?? 0, name: title(item)) } }
+                        ForEach(Array(session.listeningEpisodes.enumerated()), id: \.offset) { _, item in NavigationLink(title(item)) { PlayerView(id: item["id"] as? Int ?? 0) } }
+                    }
+                }
             }.navigationTitle("我的学习").toolbar { Button("刷新") { load() } }.task { load() }
         }
     }
-    func load() { session.run { study = try await session.post("study/list") as? JSON ?? [:] } }
+    func load() { session.run { try await session.loadStudy() } }
 }
 struct DownloadsView: View {
     @EnvironmentObject var session: Session
@@ -227,7 +277,39 @@ struct ProfileView: View {
     @EnvironmentObject var session: Session
     @State private var feedback = ""
     @State private var vipUser = ""
-    @State private var removing = false
+    private enum ProfileAction: String { case suggestion = "您的宝贵建议", vip = "设置 VIP", logout = "登出", remove = "注销用户" }
+    @State private var action: ProfileAction = .suggestion
+    @State private var showingDialog = false
+
+    private func present(_ selected: ProfileAction) {
+        feedback = ""
+        vipUser = ""
+        action = selected
+        showingDialog = true
+    }
+
+    private func confirm() {
+        let selected = action
+        let content = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        let username = vipUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        session.run {
+            switch selected {
+            case .suggestion:
+                _ = try await session.post("suggest/insert", ["userId": session.profile["userId"] ?? 0, "content": content])
+                session.showSuccess("感谢反馈")
+            case .vip:
+                _ = try await session.post("user/setting/vip", ["username": username])
+                session.showSuccess("操作成功")
+            case .logout:
+                try await session.logout()
+            case .remove:
+                _ = try await session.post("user/removal", ["id": session.profile["userId"] ?? 0])
+                try TokenStore.save("")
+                session.token = ""
+                session.clearUser()
+            }
+        }
+    }
     var body: some View {
             Form {
                 HStack(spacing: 16) {
@@ -238,15 +320,25 @@ struct ProfileView: View {
                     }
                 }
                 NavigationLink("会员说明") { MembershipView() }
-                DisclosureGroup("建议") { TextField("建议与反馈", text: $feedback, axis: .vertical); Button("提交反馈") { session.run { _ = try await session.post("suggest/insert", ["userId": session.profile["userId"] ?? 0, "content": feedback]); feedback = ""; session.message = "感谢反馈" } }.disabled(feedback.isEmpty) }
+                Button("建议") { present(.suggestion) }
                 if (session.profile["vip"] as? Int) == 8 {
-                    DisclosureGroup("设置 VIP") { TextField("会员用户名", text: $vipUser); Button("设置会员") { session.run { _ = try await session.post("user/setting/vip", ["username": vipUser]); session.message = "操作成功" } }.disabled(vipUser.isEmpty) }
+                    Button("设置 VIP") { present(.vip) }
                 }
                 NavigationLink("隐私政策") { PrivacyView() }
-                Button("退出登录") { session.run { try await session.logout() } }
-                Button("注销账号", role: .destructive) { removing = true }
+                Button("登出") { present(.logout) }
+                Button("注销用户", role: .destructive) { present(.remove) }
             }.navigationTitle("我的").task { session.run { try await session.loadProfile() } }
-            .confirmationDialog("注销将删除账号，是否继续？", isPresented: $removing, titleVisibility: .visible) { Button("确认注销", role: .destructive) { session.run { _ = try await session.post("user/removal", ["id": session.profile["userId"] ?? 0]); try TokenStore.save(""); session.token = ""; session.clearUser() } } }
+            .alert(action.rawValue, isPresented: $showingDialog) {
+                if action == .suggestion { TextField("请输入建议内容", text: $feedback) }
+                if action == .vip { TextField("请输入用户名", text: $vipUser) }
+                Button("取消", role: .cancel) {}
+                Button("确定") { confirm() }
+                    .disabled((action == .suggestion && feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        || (action == .vip && vipUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            } message: {
+                if action == .logout { Text("确定退出当前账号吗？") }
+                if action == .remove { Text("注销将删除账号，确定继续吗？") }
+            }
     }
 }
 struct MembershipView: View {
